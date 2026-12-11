@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
@@ -222,21 +223,39 @@ class GtaSecretsPage(QWidget):
     def _choose_voice(self) -> None:
         from gta_secrets import voiceover
 
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            voices = voiceover.list_voices()
+            voices = voiceover.voice_choices()
         except voiceover.VoiceoverError as error:
+            QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Voix ElevenLabs", str(error))
             return
+        QApplication.restoreOverrideCursor()
         if not voices:
-            QMessageBox.information(self, "Voix ElevenLabs", "Aucune voix sur ce compte.")
+            QMessageBox.information(self, "Voix ElevenLabs", "Aucune voix trouvée.")
             return
-        labels = [f"{name} ({voice_id})" for voice_id, name in voices]
-        choice, ok = QInputDialog.getItem(self, "Voix ElevenLabs", "Voix de la voix off :",
+        labels, seen = [], {}
+        for voice in voices:              # libelles uniques : deux voix peuvent porter le meme nom
+            seen[voice.label] = seen.get(voice.label, 0) + 1
+            labels.append(voice.label if seen[voice.label] == 1
+                          else f"{voice.label} ({seen[voice.label]})")
+        choice, ok = QInputDialog.getItem(self, "Voix ElevenLabs",
+                                          "Voix de la voix off (voix françaises en tête) :",
                                           labels, 0, False)
-        if ok:
-            voice_id, name = voices[labels.index(choice)]
-            voiceover.save_voice(voice_id, name)
-            self.voice_label.setText(f"Voix : {name}")
+        if not ok:
+            return
+        voice = voices[labels.index(choice)]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            voice_id = voiceover.ensure_usable(voice)
+        except voiceover.VoiceoverError as error:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Voix ElevenLabs",
+                                f"Impossible d'ajouter « {voice.name} » au compte : {error}")
+            return
+        QApplication.restoreOverrideCursor()
+        voiceover.save_voice(voice_id, voice.label)
+        self.voice_label.setText(f"Voix : {voice.label}")
 
     # ------------------------------------------------------------ actions
     def _say(self, text: str) -> None:

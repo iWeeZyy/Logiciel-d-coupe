@@ -152,6 +152,66 @@ class TestVoixOff:
         voiceover.save_voice("abc", "Léa")
         assert voiceover.load_voice({"voice_id": "cfg"}) == ("abc", "Léa")
 
+    def test_voix_fr_en_tete_et_marquees(self):
+        account = [
+            {"voice_id": "en1", "name": "Rachel", "labels": {"accent": "american"}},
+            {"voice_id": "fr1", "name": "Léa", "labels": {"language": "fr"}},
+            {"voice_id": "fr2", "name": "Paul", "verified_languages": [{"language": "fr"}]},
+            {"voice_id": "add1", "name": "Nicolas", "labels": {"accent": "parisian french"},
+             "sharing": {"original_voice_id": "libA"}},
+            {"voice_id": ""},
+        ]
+        library = [
+            {"voice_id": "libA", "public_owner_id": "o1", "name": "Nicolas", "language": "fr"},
+            {"voice_id": "libB", "public_owner_id": "o2", "name": "Camille", "language": "fr"},
+            {"voice_id": "libC", "public_owner_id": "o3", "name": "John", "language": "en"},
+            {"voice_id": "libD", "name": "Sans proprietaire", "language": "fr"},
+            {"voice_id": "libE", "public_owner_id": "o5", "name": "léa"},   # meme nom qu'une du compte
+        ]
+        choices = voiceover.parse_choices(account, library)
+        assert [c.label for c in choices] == ["(Voix FR) Léa", "(Voix FR) Paul",
+                                              "(Voix FR) Nicolas", "(Voix FR) Camille", "Rachel"]
+        assert [c.owner_id for c in choices] == ["", "", "", "o2", ""]
+
+    def test_liste_avec_bibliotheque(self, monkeypatch):
+        calls = []
+
+        def fake_http(method, url, key, **kw):
+            calls.append((method, url, kw))
+            if url.endswith("/shared-voices"):
+                return O(json=lambda: {"voices": [{"voice_id": "libB", "public_owner_id": "o2",
+                                                   "name": "Camille", "language": "fr"}]})
+            return O(json=lambda: {"voices": [{"voice_id": "en1", "name": "Rachel"}]})
+
+        monkeypatch.setattr(voiceover, "_http", fake_http)
+        choices = voiceover.voice_choices(key="k")
+        assert [c.label for c in choices] == ["(Voix FR) Camille", "Rachel"]
+        assert calls[1][2]["params"]["language"] == "fr"
+
+    def test_bibliotheque_indisponible_garde_le_compte(self, monkeypatch):
+        def fake_http(method, url, key, **kw):
+            if url.endswith("/shared-voices"):
+                raise voiceover.VoiceoverError("ElevenLabs a répondu 403")
+            return O(json=lambda: {"voices": [{"voice_id": "fr1", "name": "Léa",
+                                               "labels": {"language": "fr"}}]})
+
+        monkeypatch.setattr(voiceover, "_http", fake_http)
+        assert [c.label for c in voiceover.voice_choices(key="k")] == ["(Voix FR) Léa"]
+
+    def test_voix_de_bibliotheque_ajoutee_au_compte(self, monkeypatch):
+        calls = []
+
+        def fake_http(method, url, key, **kw):
+            calls.append((method, url, kw.get("json")))
+            return O(json=lambda: {"voice_id": "NOUVEAU"})
+
+        monkeypatch.setattr(voiceover, "_http", fake_http)
+        own = voiceover.VoiceChoice("fr1", "Léa", True)
+        assert voiceover.ensure_usable(own, key="k") == "fr1" and calls == []
+        shared = voiceover.VoiceChoice("libB", "Camille", True, "o2")
+        assert voiceover.ensure_usable(shared, key="k") == "NOUVEAU"
+        assert calls == [("POST", f"{voiceover.API}/voices/add/o2/libB", {"new_name": "Camille"})]
+
     def test_arguments_de_mixage(self):
         with_audio = voiceover.mix_args("v.mp4", "voix.mp3", "out.mp4", video_has_audio=True,
                                         duration_s=25)

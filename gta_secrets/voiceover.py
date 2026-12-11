@@ -10,12 +10,15 @@ celui-ci envoie le texte de l'annonce a ElevenLabs : il n'est utilise que si
 l'utilisateur coche la voix off ET a range sa cle. La cle : variable
 d'environnement ELEVENLABS_API_KEY, sinon le coffre de Windows (comme la cle
 Claude, publishing/tokens.py). Jamais dans le depot ni dans les journaux.
-La voix : une voix du compte de l'utilisateur, choisie dans la liste que
-renvoie son compte -- jamais un identifiant ecrit au hasard.
+La voix : choisie dans la liste que renvoie ElevenLabs -- les voix du compte,
+plus les voix francaises de la bibliotheque ElevenLabs (marquees « (Voix FR) »,
+en tete de liste). Une voix de bibliotheque est ajoutee au compte au moment
+ou on la choisit. Jamais un identifiant ecrit au hasard.
 """
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from core.logging_setup import get_logger
@@ -123,6 +126,89 @@ def list_voices(key: str | None = None) -> list[tuple[str, str]]:
     data = _http("GET", f"{API}/voices", key).json()
     return [(v.get("voice_id", ""), v.get("name", "")) for v in data.get("voices") or []
             if v.get("voice_id")]
+
+
+FR_TAG = "(Voix FR)"
+LIBRARY_PAGE_SIZE = 50
+
+
+@dataclass(frozen=True)
+class VoiceChoice:
+    """Une voix proposee dans le selecteur. ``owner_id`` non vide : voix de la
+    bibliotheque ElevenLabs, a ajouter au compte avant de s'en servir."""
+    voice_id: str
+    name: str
+    french: bool
+    owner_id: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{FR_TAG} {self.name}" if self.french else self.name
+
+
+def _is_french(voice: dict) -> bool:
+    """Voix du compte dont la langue declaree est le francais. Rien n'est
+    deduit du nom : une voix sans langue declaree n'est pas marquee FR."""
+    labels = voice.get("labels") or {}
+    if str(labels.get("language", "")).lower() in ("fr", "french", "français"):
+        return True
+    if "french" in str(labels.get("accent", "")).lower():
+        return True
+    if str((voice.get("fine_tuning") or {}).get("language") or "").lower() == "fr":
+        return True
+    return any(str(v.get("language", "")).lower() == "fr"
+               for v in voice.get("verified_languages") or [] if isinstance(v, dict))
+
+
+def parse_choices(account: list, library: list) -> list[VoiceChoice]:
+    """Voix FR d'abord (compte, puis bibliotheque), puis les autres voix du
+    compte. Une voix de bibliotheque deja ajoutee au compte n'apparait qu'une
+    fois. Fonction pure."""
+    mine = [v for v in account if isinstance(v, dict) and v.get("voice_id")]
+    added = {str((v.get("sharing") or {}).get("original_voice_id") or "") for v in mine}
+    names = {str(v.get("name", "")).strip().lower() for v in mine}
+    own = [VoiceChoice(v["voice_id"], v.get("name", ""), _is_french(v)) for v in mine]
+    shared = [VoiceChoice(v["voice_id"], v.get("name", ""), True, v["public_owner_id"])
+              for v in library
+              if isinstance(v, dict) and v.get("voice_id") and v.get("public_owner_id")
+              and str(v.get("language") or "fr").lower() == "fr"
+              and v["voice_id"] not in added
+              and str(v.get("name", "")).strip().lower() not in names]
+    return ([c for c in own if c.french] + shared + [c for c in own if not c.french])
+
+
+def voice_choices(key: str | None = None) -> list[VoiceChoice]:
+    """Voix du compte + voix francaises de la bibliotheque ElevenLabs. Leve
+    VoiceoverError si le compte ne repond pas ; une bibliotheque injoignable
+    laisse seulement les voix du compte."""
+    key = load_api_key() if key is None else key
+    if not key:
+        raise VoiceoverError("Range d'abord ta clé ElevenLabs (bouton « Clé ElevenLabs »).")
+    account = _http("GET", f"{API}/voices", key).json().get("voices") or []
+    try:
+        library = _http("GET", f"{API}/shared-voices", key,
+                        params={"language": "fr", "page_size": LIBRARY_PAGE_SIZE,
+                                "sort": "usage_character_count_1y"}).json().get("voices") or []
+    except (VoiceoverError, ValueError) as error:
+        logger.warning("Bibliotheque ElevenLabs indisponible : %s", error)
+        library = []
+    return parse_choices(account, library)
+
+
+def ensure_usable(choice: VoiceChoice, key: str | None = None) -> str:
+    """voice_id utilisable en synthese : une voix de bibliotheque est d'abord
+    ajoutee au compte. Leve VoiceoverError."""
+    if not choice.owner_id:
+        return choice.voice_id
+    key = load_api_key() if key is None else key
+    if not key:
+        raise VoiceoverError("Range d'abord ta clé ElevenLabs (bouton « Clé ElevenLabs »).")
+    data = _http("POST", f"{API}/voices/add/{choice.owner_id}/{choice.voice_id}", key,
+                 json={"new_name": choice.name or "Voix FR"}).json()
+    voice_id = data.get("voice_id") if isinstance(data, dict) else None
+    if not voice_id:
+        raise VoiceoverError("ElevenLabs n'a pas ajouté la voix au compte.")
+    return voice_id
 
 
 def synthesize(text: str, out_path: Path, *, voice_id: str, model_id: str,
