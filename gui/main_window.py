@@ -27,6 +27,7 @@ from gui.pages.analysis_page import AnalysisPage
 from gui.pages.home_page import HomePage
 from gui.pages.learning_page import LearningPage
 from gui.radar.radar_page import RadarPage
+from gui.pages.gta_page import GtaSecretsPage
 from gui.pages.projects_page import ProjectsPage
 from gui.pages.results_page import ResultsPage
 from gui.pages.search_page import SearchPage
@@ -41,6 +42,7 @@ _NAV_ITEMS = [
     ("home", "🎬  Accueil"),
     ("search", "🔎  Recherche"),
     ("radar", "📡  Radar"),
+    ("gta", "🎮  Secrets GTA 6"),
     ("voice", "🎙️  Voice Studio"),
     ("zerogpu", "⚡  Voice Studio ZeroGPU"),
     ("projects", "📁  Projets"),
@@ -116,6 +118,7 @@ class MainWindow(QMainWindow):
         self.pages["results"] = ResultsPage(self.controller)
         self.pages["search"] = SearchPage(self.controller)
         self.pages["radar"] = RadarPage(self.controller)
+        self.pages["gta"] = GtaSecretsPage(self.controller)
         self.pages["voice"] = VoiceStudioPage(self.controller)
         self.pages["zerogpu"] = ZeroGpuPage(self.controller)
         self.pages["projects"] = ProjectsPage(self.controller)

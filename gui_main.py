@@ -56,6 +56,11 @@ def main() -> int:
         from news_story.auto_trailer import main_cli as auto_trailer
 
         return auto_trailer()
+    # Secrets GTA 6 (gta_secrets/cli.py) : meme chemin sans Qt.
+    if "--gta-secrets" in sys.argv[1:]:
+        from gta_secrets.cli import main_cli as gta_secrets
+
+        return gta_secrets()
     try:
         from gui.app import main as run_gui
 
